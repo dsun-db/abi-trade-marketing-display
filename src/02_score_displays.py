@@ -22,7 +22,7 @@ FQ = f"{CATALOG}.{SCHEMA}"
 
 # COMMAND ----------
 
-import base64, json, re, datetime, concurrent.futures as cf
+import base64, json, re, time, datetime, concurrent.futures as cf
 from databricks.sdk import WorkspaceClient
 
 w = WorkspaceClient()
@@ -64,22 +64,27 @@ def score_photo(photo_id, rows):
     with open(rows[0].file_path, "rb") as f:
         b64 = base64.b64encode(f.read()).decode()
     brands = ", ".join(r.brand for r in eligible)
-    for attempt in range(3):
+    err = None
+    for attempt in range(6):
         try:
             resp = client.chat.completions.create(
-                model=MODEL, max_tokens=800, temperature=0,
+                model=MODEL, max_tokens=800,  # this endpoint rejects temperature
                 messages=[{"role": "system", "content": SYSTEM},
                           {"role": "user", "content": [
                               {"type": "text", "text": f"Score these brands in the photo: {brands}."},
                               {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}}]}])
             txt = resp.choices[0].message.content
+            if isinstance(txt, list):  # some endpoints return content blocks
+                txt = "".join(c.get("text", "") if isinstance(c, dict) else str(c) for c in txt)
             data = json.loads(re.search(r"\{.*\}", txt, re.S).group(0))
-            return photo_id, {b["brand"]: b for b in data.get("brands", [])}, None
-        except Exception as e:  # retry transient errors / bad JSON
-            err = str(e)
+            # match brand names case-insensitively
+            return photo_id, {b["brand"].strip().lower(): b for b in data.get("brands", [])}, None
+        except Exception as e:  # retry rate limits / transient errors / bad JSON with backoff
+            err = f"{type(e).__name__}: {str(e)[:200]}"
+            time.sleep(min(2 ** attempt, 30))
     return photo_id, {}, err
 
-with cf.ThreadPoolExecutor(max_workers=8) as ex:
+with cf.ThreadPoolExecutor(max_workers=4) as ex:
     results = list(ex.map(lambda kv: score_photo(*kv), by_photo.items()))
 errors = [(p, e) for p, _, e in results if e]
 print(f"scored {len(results)} photos, {len(errors)} errors", errors[:3])
@@ -99,19 +104,20 @@ def clamp(v, hi):
 
 now = datetime.datetime.utcnow()
 model_out = {p: m for p, m, _ in results}
+model_err = {p: e for p, _, e in results if e}
 rows_out = []
 for r in records:
     if r.product_count < 5:
         rows_out.append((r.photo_id, r.brand, r.brand_type, r.channel, r.product_count, False,
                          "Not Eligible - Product Count Below Threshold", None, None, None, None, None, None, MODEL, "V6", now))
         continue
-    m = model_out.get(r.photo_id, {}).get(r.brand, {})
+    m = model_out.get(r.photo_id, {}).get(r.brand.lower(), {})
     p, t, pr = clamp(m.get("pricing"), 13), clamp(m.get("theme"), 11), clamp(m.get("presentation"), 7)
     rs = rel_size(r)
     total = None if None in (p, t, pr) else p + t + pr + rs
     rows_out.append((r.photo_id, r.brand, r.brand_type, r.channel, r.product_count, True,
                      "Eligible" if total is not None else "Scoring failed", p, t, pr, rs, total,
-                     m.get("rationale"), MODEL, "V6", now))
+                     m.get("rationale") or model_err.get(r.photo_id), MODEL, "V6", now))
 
 schema = ("photo_id string, brand string, brand_type string, channel string, product_count int, eligible boolean, "
           "status string, pricing_pts int, theme_pts int, presentation_pts int, relative_size_pts int, "

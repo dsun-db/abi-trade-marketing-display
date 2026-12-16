@@ -31,7 +31,7 @@ resources:
         - environment_key: default
           spec:
             environment_version: "4"
-            dependencies: [pillow]
+            dependencies: [pillow, openai]
       tags: {demo: trade-marketing-display}
 
   apps:
