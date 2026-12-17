@@ -1,15 +1,20 @@
 bundle:
-  name: abi-trade-marketing-display
+  name: trade-marketing-display-scoring
 
 variables:
   catalog:
-    default: derek_classic_azure_pzga4z
+    description: Unity Catalog catalog to create the demo schema in
+    default: main
   schema:
+    description: Schema for the demo tables and photo volume
     default: trade_marketing_display
   warehouse_id:
-    default: d0893ff8fab8206e
+    description: SQL warehouse the review app queries through (required)
   model:
+    description: Vision-capable Foundation Model API endpoint used for scoring
     default: databricks-claude-sonnet-5-5
+  n_photos:
+    default: "40"
 
 resources:
   jobs:
@@ -19,7 +24,7 @@ resources:
         - task_key: setup_data
           notebook_task:
             notebook_path: ./src/01_setup_data.py
-            base_parameters: {catalog: "${var.catalog}", schema: "${var.schema}", n_photos: "40"}
+            base_parameters: {catalog: "${var.catalog}", schema: "${var.schema}", n_photos: "${var.n_photos}"}
           environment_key: default
         - task_key: score_displays
           depends_on: [{task_key: setup_data}]
@@ -34,11 +39,36 @@ resources:
             dependencies: [pillow, openai]
       tags: {demo: trade-marketing-display}
 
+    grant_app_access:
+      name: "[demo] Grant display review app access"
+      tasks:
+        - task_key: grant
+          notebook_task:
+            notebook_path: ./src/03_grant_app_access.py
+            base_parameters:
+              catalog: "${var.catalog}"
+              schema: "${var.schema}"
+              app_name: "${resources.apps.display_review.name}"
+          environment_key: default
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+
   apps:
     display_review:
       name: display-scoring-review
       description: "Trade marketing display scoring review (synthetic demo)"
       source_code_path: ./app
+      config:
+        command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+        env:
+          - name: DATABRICKS_WAREHOUSE_ID
+            value_from: sql-warehouse
+          - name: CATALOG
+            value: ${var.catalog}
+          - name: SCHEMA
+            value: ${var.schema}
       resources:
         - name: sql-warehouse
           sql_warehouse:
@@ -49,5 +79,3 @@ targets:
   dev:
     default: true
     mode: development
-    workspace:
-      host: https://adb-7405618250556387.7.azuredatabricks.net

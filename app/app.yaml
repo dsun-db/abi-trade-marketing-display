@@ -1,8 +1,0 @@
-command: ["streamlit", "run", "app.py", "--server.headless", "true"]
-env:
-  - name: DATABRICKS_WAREHOUSE_ID
-    valueFrom: sql-warehouse
-  - name: CATALOG
-    value: derek_classic_azure_pzga4z
-  - name: SCHEMA
-    value: trade_marketing_display
