@@ -54,8 +54,8 @@ vision-capable Foundation Model API endpoint (default `databricks-claude-sonnet-
 **Option A – Databricks CLI (laptop)**
 
 ```bash
-git clone https://github.com/dsun-db/trade-marketing-display-scoring.git
-cd trade-marketing-display-scoring
+git clone https://github.com/dsun-db/abi-trade-marketing-display.git
+cd abi-trade-marketing-display
 databricks auth login --host https://<your-workspace-url> --profile <profile>
 
 # deploy the jobs and the app (pick a catalog you can create schemas in)
